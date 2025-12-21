@@ -30,10 +30,12 @@ pub struct LLMResponse {
     pub usage: Option<TokenUsage>,
 }
 
+use serde_json::Value;
+
 /// A unified interface for interacting with different LLM providers.
 #[async_trait]
 pub trait LlmClient: Send + Sync {
     /// Sends a chat request to the LLM with the given conversation history.
     /// Returns a complete response (non-streaming).
-    async fn chat(&self, messages: &[LLMMessage]) -> Result<LLMResponse>;
+    async fn chat(&self, messages: &[LLMMessage], tools: Option<Vec<Value>>) -> Result<LLMResponse>;
 }

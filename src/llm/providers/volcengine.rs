@@ -36,9 +36,23 @@ struct VolcengineMessage {
     #[serde(skip_serializing_if = "Option::is_none")]
     content: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    tool_calls: Option<Vec<ToolCall>>,
+    tool_calls: Option<Vec<VolcengineToolCallRequest>>, 
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_call_id: Option<String>, // For tool result messages
+}
+
+#[derive(Serialize)]
+struct VolcengineToolCallRequest {
+    id: String,
+    #[serde(rename = "type")]
+    typ: String,
+    function: VolcengineToolFunctionRequest,
+}
+
+#[derive(Serialize)]
+struct VolcengineToolFunctionRequest {
+    name: String,
+    arguments: String, // Must be stringified JSON
 }
 
 #[derive(Deserialize)]
@@ -50,6 +64,7 @@ struct VolcengineResponse {
 #[derive(Deserialize)]
 struct VolcengineChoice {
     message: VolcengineResponseMessage,
+    #[allow(dead_code)]
     finish_reason: Option<String>,
 }
 
@@ -57,7 +72,20 @@ struct VolcengineChoice {
 struct VolcengineResponseMessage {
     content: Option<String>,
     #[serde(default)]
-    tool_calls: Vec<ToolCall>,
+    tool_calls: Vec<VolcengineToolCall>,
+}
+
+#[derive(Deserialize)]
+struct VolcengineToolCall {
+    id: String,
+    #[serde(rename = "function")]
+    function: VolcengineToolFunction,
+}
+
+#[derive(Deserialize)]
+struct VolcengineToolFunction {
+    name: String,
+    arguments: String, // API returns a JSON string!
 }
 
 impl VolcengineClient {
@@ -97,7 +125,16 @@ impl VolcengineClient {
                 MessageRole::Assistant => VolcengineMessage {
                     role: "assistant".to_string(),
                     content: msg.content.clone(),
-                    tool_calls: msg.tool_calls.clone(),
+                    tool_calls: msg.tool_calls.as_ref().map(|calls| {
+                        calls.iter().map(|tc| VolcengineToolCallRequest {
+                            id: tc.id.clone(),
+                            typ: "function".to_string(),
+                            function: VolcengineToolFunctionRequest {
+                                name: tc.name.clone(),
+                                arguments: tc.arguments.to_string(), // Convert Value back to JSON string
+                            },
+                        }).collect()
+                    }),
                     tool_call_id: None,
                 },
                 MessageRole::Tool => {
@@ -128,21 +165,17 @@ impl VolcengineClient {
 
 #[async_trait]
 impl LlmClient for VolcengineClient {
-    async fn chat(&self, messages: &[LLMMessage]) -> Result<LLMResponse> {
+    async fn chat(&self, messages: &[LLMMessage], tools: Option<Vec<Value>>) -> Result<LLMResponse> {
         let url = format!("{}/chat/completions", self.base_url);
         
         let api_messages = self.convert_messages(messages);
-        
-        // TODO: Inject tools definition if available. 
-        // Currently LlmClient trait doesn't accept tools in chat() method.
-        // We might need to refactor LlmClient to accept tools, or Agent should pass them.
         
         let request = VolcengineRequest {
             model: &self.model,
             messages: api_messages,
             temperature: self.temperature,
             max_tokens: self.max_tokens,
-            tools: None, // Missing tools!
+            tools, 
             tool_choice: None,
         };
 
@@ -164,9 +197,22 @@ impl LlmClient for VolcengineClient {
         let choice = response_body.choices.into_iter().next()
             .ok_or_else(|| anyhow!("No choices in response"))?;
 
+        // Convert Volcengine tool calls to internal ToolCall
+        let tool_calls = choice.message.tool_calls.into_iter().map(|tc| {
+            // Parse arguments string to Value
+            let args: Value = serde_json::from_str(&tc.function.arguments)
+                .unwrap_or_else(|_| Value::String(tc.function.arguments)); // Fallback to raw string if parse fails
+            
+            ToolCall {
+                id: tc.id,
+                name: tc.function.name,
+                arguments: args,
+            }
+        }).collect();
+
         Ok(LLMResponse {
             content: choice.message.content.unwrap_or_default(),
-            tool_calls: choice.message.tool_calls,
+            tool_calls,
             usage: response_body.usage,
         })
     }

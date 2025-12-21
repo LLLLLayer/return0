@@ -13,9 +13,11 @@ impl MockLlmClient {
     }
 }
 
+use serde_json::Value;
+
 #[async_trait]
 impl LlmClient for MockLlmClient {
-    async fn chat(&self, messages: &[LLMMessage]) -> Result<LLMResponse> {
+    async fn chat(&self, messages: &[LLMMessage], _tools: Option<Vec<Value>>) -> Result<LLMResponse> {
         // Simple logic: if the last message is from user "ping", reply "pong".
         // Otherwise, return a generic response.
         let response_content = if let Some(last_msg) = messages.last() {
@@ -58,7 +60,7 @@ async fn main() -> anyhow::Result<()> {
     println!("Sending messages: {:?}", messages);
 
     // 3. Call chat API
-    let response = client.chat(&messages).await?;
+    let response = client.chat(&messages, None).await?;
 
     // 4. Print response
     println!("Received response: {:?}", response);

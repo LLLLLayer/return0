@@ -56,7 +56,17 @@ impl ToolExecutor {
     }
     
     /// Returns the schemas of all registered tools.
+    /// Each schema is wrapped in the OpenAI-compatible "function" format.
     pub fn get_schemas(&self) -> Vec<serde_json::Value> {
-        self.tools.values().map(|t| t.schema()).collect()
+        self.tools.values().map(|t| {
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": t.name(),
+                    "description": t.description(),
+                    "parameters": t.schema()
+                }
+            })
+        }).collect()
     }
 }

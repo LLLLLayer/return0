@@ -52,11 +52,21 @@ impl Agent {
 
         while step_count < max_steps {
             step_count += 1;
+            println!("\n🔄 Step {}/{}", step_count, max_steps);
             let mut current_step = AgentStep::new(step_count);
 
             // 1. Thinking: Call LLM
-            let response = self.llm_client.chat(&messages).await?;
+            println!("🤖 Thinking...");
+            let tools_schema = self.tools.get_schemas();
+            let tools_arg = if tools_schema.is_empty() { None } else { Some(tools_schema) };
+            
+            let response = self.llm_client.chat(&messages, tools_arg).await?;
             current_step.llm_response = Some(response.clone());
+            
+            // Print Assistant Response
+            if !response.content.is_empty() {
+                println!("💬 Assistant: {}", response.content);
+            }
             
             // Update token usage
             if let Some(usage) = &response.usage {
@@ -74,19 +84,10 @@ impl Agent {
 
             // 2. Check for completion or tool calls
             if response.tool_calls.is_empty() {
-                // No tools called, assume conversation or completion
-                // For now, let's assume if no tools are called, it's a completion or just chat.
-                // We might need a specific "task_done" tool later, but for now this is a simple exit condition.
-                // Or we can check if the content contains a specific keyword. 
-                // Let's keep it simple: if no tools, we pause/finish for this turn.
-                // But in an autonomous loop, we usually expect a "task_done" tool.
-                // If not, maybe the model is just talking. We mark step as finished.
+                // ... existing logic ...
                 current_step.state = AgentStepState::Finished;
                 execution.add_step(current_step);
                 
-                // If the model says "I have completed the task" or similar, we might want to stop.
-                // But without a structured output/tool, it's hard to know for sure.
-                // For this phase, let's just break if no tool calls.
                 execution.agent_state = AgentState::Completed;
                 break;
             }
@@ -96,18 +97,32 @@ impl Agent {
             current_step.tool_calls = response.tool_calls.clone();
             
             // Execute tools in parallel
+            for call in &response.tool_calls {
+                println!("🛠️  Tool Call: {}({})", call.name, call.arguments);
+            }
+
             let tool_results = self.tools.execute_batch(&response.tool_calls).await;
             current_step.tool_results = tool_results.clone();
+            
+            // Print Tool Results
+            for result in &tool_results {
+                let output_preview = if result.content.len() > 200 {
+                    format!("{}...", &result.content[..200].replace('\n', " "))
+                } else {
+                    result.content.replace('\n', " ")
+                };
+                if result.is_error {
+                    println!("❌ Tool Error: {}", output_preview);
+                } else {
+                    println!("✅ Tool Output: {}", output_preview);
+                }
+            }
             
             // Append tool results to history
             for result in tool_results {
                 let tool_msg = LLMMessage {
                     role: MessageRole::Tool,
-                    content: None, // Tool result content is in tool_result field for our struct, wait.
-                                   // LLMMessage definition: content: Option<String>, tool_result: Option<ToolResult>
-                                   // Usually Tool messages have content as the result string.
-                                   // Let's check LLMMessage definition again.
-                                   // pub tool_result: Option<ToolResult>,
+                    content: None, 
                     tool_calls: None,
                     tool_result: Some(result),
                 };
