@@ -10,6 +10,7 @@ pub enum Protocol {
     Anthropic,
     Google,
     OpenRouter,
+    Volcengine,
 }
 
 /// Configuration for a model provider (e.g., OpenAI, Anthropic).
